@@ -1,0 +1,137 @@
+1. Fetching Projects & Issues from YouTrack API
+a) Get list of clients/projects
+
+Use YouTrack’s REST API to grab your projects:
+
+GET /api/admin/projects?fields=id,name,shortName
+
+
+Or use youtrack-rest-client (unofficial but handy):
+
+import { Youtrack } from "youtrack-rest-client";
+const yt = new Youtrack({ baseUrl, token });
+const projects = await yt.projects.all();
+
+
+GitHub
+
+b) Once a project’s selected, pull issues with relevant fields
+
+Use the REST API:
+
+GET /api/issues?query=project: "MyProject" 
+  &fields=idReadable,summary,customFields(name,value(name)) 
+  &customFields=DMS Action Type
+  &customFields=DMS Action Stack
+  &customFields=DMS Pillar
+  &customFields=DMS Sprint Number
+  &customFields=RMS Responsibility
+
+
+That gives you everything in one API call: ID, summary, and each custom field.
+JetBrains
+
+Don’t overthink it—one API call pulls all issues and field values for that project.
+
+2. Sorting Logic in JS
+
+Your Excel-style sort order: first by DMS Sprint Number (ascending numeric), then RMS Responsibility (custom order: Client, Trimech, Joint), then by issue ID (ascending).
+
+In JavaScript, using Array.prototype.sort():
+
+function compare(a, b) {
+  const getSprint = (i) => +getCF(i, "DMS Sprint Number") || Infinity;
+  const sA = getSprint(a), sB = getSprint(b);
+  if (sA !== sB) return sA - sB;
+
+  const order = ["Client","Trimech","Joint"];
+  const rA = getCF(a, "RMS Responsibility") || "";
+  const rB = getCF(b, "RMS Responsibility") || "";
+  const iA = order.indexOf(rA), iB = order.indexOf(rB);
+  if (iA !== iB) return iA - iB;
+
+  const idA = parseInt(a.idReadable.split("-")[1], 10);
+  const idB = parseInt(b.idReadable.split("-")[1], 10);
+  return idA - idB;
+}
+
+function getCF(issue, name) {
+  const cf = issue.customFields.find((f) => f.name === name);
+  if (!cf) return undefined;
+  if (Array.isArray(cf.value)) return cf.value.map(v => v.name).join(",");
+  if (cf.value && cf.value.name) return cf.value.name;
+  return cf.value;
+}
+
+3. Putting It All Together: HTML, CSS & JS
+HTML Skeleton
+<select id="projectSelect"></select>
+<table id="issuesTable">
+  <thead>
+    <tr>
+      <th>ID</th><th>Summary</th>
+      <th>DMS Action Type</th><th>DMS Action Stack</th>
+      <th>DMS Pillar</th><th>DMS Sprint Number</th>
+      <th>RMS Responsibility</th>
+    </tr>
+  </thead>
+  <tbody></tbody>
+</table>
+
+CSS (make it look slick enough)
+#issuesTable { width: 100%; border-collapse: collapse; }
+#issuesTable th, #issuesTable td {
+  padding: 8px; border: 1px solid #ccc;
+}
+#issuesTable th { background: #f5f5f5; text-align: left; }
+
+JS (core logic)
+const yt = new Youtrack({ baseUrl, token });
+
+async function init() {
+  const projects = await yt.projects.all();
+  const sel = document.getElementById("projectSelect");
+  projects.forEach(p => {
+    const opt = document.createElement("option");
+    opt.value = p.shortName;
+    opt.textContent = p.name;
+    sel.appendChild(opt);
+  });
+  sel.onchange = loadIssues;
+}
+
+async function loadIssues() {
+  const projectKey = this.value;
+  if (!projectKey) return;
+  const q = `project: "${projectKey}"`;
+  const fields = [
+    "idReadable", "summary",
+    "customFields(name,value(name))"
+  ].join(",");
+  const issues = await yt.issues.search(q, { fields });
+
+  issues.sort(compare);
+
+  const tbody = document.querySelector("#issuesTable tbody");
+  tbody.innerHTML = "";
+  for (const i of issues) {
+    const tr = document.createElement("tr");
+    const cells = [
+      i.idReadable,
+      i.summary,
+      getCF(i, "DMS Action Type"),
+      getCF(i, "DMS Action Stack"),
+      getCF(i, "DMS Pillar"),
+      getCF(i, "DMS Sprint Number"),
+      getCF(i, "RMS Responsibility"),
+    ];
+    for (const c of cells) {
+      const td = document.createElement("td");
+      td.textContent = c ?? "";
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+}
+
+init();
